@@ -121,10 +121,11 @@ func wasiTaskForChild(parent *g, fn *funcval) *wasiTask {
 	return t
 }
 
-// wasiWakeTimerOwner refreshes the host wait when another task adds a timer
-// to an inactive owner's heap, or moves its earliest deadline earlier. No
-// goroutine need be runnable yet, so the scheduling gate cannot provide this
-// notification. The hook has the same system-stack contract as task wakeups.
+// wasiWakeTimerOwner refreshes the host wait when another task changes an
+// inactive owner's heap. Netpoll's lower bounds may precede the host wait's
+// actual deadline, so they cannot decide whether to notify the owner. No
+// goroutine need be runnable yet; the embedding scheduler coalesces these
+// notifications. The hook has the same system-stack contract as task wakeups.
 func wasiWakeTimerOwner(timer *timer) {
 	if d := timer.wasiDom; d != nil {
 		if t := d.task; t != nil && !t.closed && t != wasiActiveTask {

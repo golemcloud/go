@@ -199,15 +199,17 @@ goroutines, so the goroutine runs only after the host enters its owner.
 
 Each task has a root runtime domain. Custom-durability domains remain nested
 within it. Heap timers fire only while their domain's task is entered, and
-`AfterFunc` callbacks inherit that task. If another task adds a first deadline
-or moves a deadline earlier, the wake hook notifies the owner to refresh its
-host clock wait. A receive or select on an already-due timer channel that is
-not in a heap remains a synchronous receiver operation, including its clock
-reads and the runtime's channel send. It does not enter the creator's task or
-run an application callback. Deferring that send would change a nonblocking
-select's result. Coroutine switches transfer task ownership with the existing
-context and domain, without counting the coroutine as another application
-goroutine. Runtime housekeeping remains unassigned.
+`AfterFunc` callbacks inherit that task. When another task adds or modifies a
+heap timer, the wake hook notifies the owner to refresh its host clock wait.
+This notification is independent of netpoll's lower bounds, which can precede
+the actual host deadline after a timer was postponed. The async scheduler
+coalesces owner notifications. A receive or select on an already-due timer
+channel that is not in a heap remains a synchronous receiver operation,
+including its clock reads and the runtime's channel send. It does not enter
+the creator's task or run an application callback. Deferring that send would
+change a nonblocking select's result. Coroutine switches transfer task
+ownership with the existing context and domain, without counting the
+coroutine as another application goroutine. Runtime housekeeping remains unassigned.
 
 `wasiTaskLive` counts the application goroutines that have not exited, and
 `wasiTaskRunnable` reports work waiting for task entry. The async scheduler
@@ -223,7 +225,8 @@ cancellation suites cover their existing scope and replay guarantees.
 
 `golem/tasktest` exercises the runtime hooks without the SDK. It covers a
 different task's first blocking timer-channel receive, an earlier reset of
-an active callback timer, and immediate timer-channel polling by the receiver.
+an active callback timer, both operations after a deadline was postponed,
+and immediate timer-channel polling by the receiver.
 With this fork's toolchain and a WASI runtime supported by Go's standard
 `go_wasip1_wasm_exec` runner, run it from the repository root:
 

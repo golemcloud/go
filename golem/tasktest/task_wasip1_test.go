@@ -153,6 +153,77 @@ func TestEarlierTimerResetWakesOwner(t *testing.T) {
 	a.pump()
 }
 
+func TestEarlierTimerResetAfterDeadlinePostponementWakesOwner(t *testing.T) {
+	a, b := newTask(t), newTask(t)
+	var timer *time.Timer
+	park := make(chan struct{})
+	called := false
+	a.start(func() {
+		timer = time.AfterFunc(4*time.Hour, func() { called = true })
+		timer.Reset(time.Hour)
+		timer.Reset(3 * time.Hour)
+		<-park
+	})
+	_, originalDue := a.deadline()
+	b.start(func() { timer.Reset(2 * time.Hour) })
+	if a.wakes == 0 {
+		t.Fatal("an earlier reset after postponement did not notify the owner")
+	}
+	if called {
+		t.Fatal("the callback ran before its owner reentered")
+	}
+	a.pump()
+	dom, due := a.deadline()
+	if due == 0 || due >= originalDue {
+		t.Fatal("the owner did not refresh its postponed deadline")
+	}
+	advanceTime(dom, due)
+	a.pump()
+	if !called {
+		t.Fatal("the reset callback did not run at the refreshed deadline")
+	}
+	close(park)
+	a.pump()
+}
+
+func TestFirstTimerChannelWaitAfterDeadlinePostponementWakesOwner(t *testing.T) {
+	a, b := newTask(t), newTask(t)
+	var timer <-chan time.Time
+	var later *time.Timer
+	park := make(chan struct{})
+	called := false
+	a.start(func() {
+		later = time.AfterFunc(4*time.Hour, func() { called = true })
+		later.Reset(time.Hour)
+		later.Reset(3 * time.Hour)
+		timer = time.After(2 * time.Hour)
+		<-park
+	})
+	_, originalDue := a.deadline()
+	completed := false
+	b.start(func() { <-timer; completed = true })
+	if a.wakes == 0 {
+		t.Fatal("a first channel wait before the postponed deadline did not notify the owner")
+	}
+	a.pump()
+	dom, due := a.deadline()
+	if due == 0 || due >= originalDue || completed {
+		t.Fatal("the owner did not arm the channel's earlier deadline")
+	}
+	advanceTime(dom, due)
+	a.pump()
+	if b.wakes == 0 {
+		t.Fatal("timer delivery did not wake the receiver's owner")
+	}
+	b.pump()
+	if !completed || called {
+		t.Fatal("the channel must complete before the postponed callback")
+	}
+	later.Stop()
+	close(park)
+	a.pump()
+}
+
 func TestDueTimerChannelPollBelongsToReceiver(t *testing.T) {
 	a, b := newTask(t), newTask(t)
 	var timer <-chan time.Time
