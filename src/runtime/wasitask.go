@@ -121,6 +121,18 @@ func wasiTaskForChild(parent *g, fn *funcval) *wasiTask {
 	return t
 }
 
+// wasiWakeTimerOwner refreshes the host wait when another task adds a timer
+// to an inactive owner's heap, or moves its earliest deadline earlier. No
+// goroutine need be runnable yet, so the scheduling gate cannot provide this
+// notification. The hook has the same system-stack contract as task wakeups.
+func wasiWakeTimerOwner(timer *timer) {
+	if d := timer.wasiDom; d != nil {
+		if t := d.task; t != nil && !t.closed && t != wasiActiveTask {
+			systemstack(func() { t.wake(t.ctx) })
+		}
+	}
+}
+
 // wasiTaskDefer runs with a P held. The G stays runnable, as with disabled
 // user scheduling, but belongs only to its owner's queue until task entry.
 func wasiTaskDefer(gp *g) bool {

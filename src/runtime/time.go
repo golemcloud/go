@@ -655,6 +655,9 @@ func (t *timer) modify(when, period int64, f func(arg any, seq uintptr, delay in
 	}
 	if wake {
 		wakeNetPoller(when)
+		if GOOS == "wasip1" {
+			wasiWakeTimerOwner(t)
+		}
 	}
 
 	return pending
@@ -738,6 +741,9 @@ func (t *timer) maybeAdd() {
 	releasem(mp)
 	if wake {
 		wakeNetPoller(when)
+		if GOOS == "wasip1" {
+			wasiWakeTimerOwner(t)
+		}
 	}
 }
 

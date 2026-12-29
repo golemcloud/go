@@ -339,8 +339,9 @@ func wasiTimersOf(t *timer, pp *p) *timers {
 	return &d.timers
 }
 
-// wasiCheckTimers runs the due timers of every domain against the domain's own
-// clock, and returns when the next of them is due (0 when none is).
+// wasiCheckTimers runs due timers against each domain's own clock, leaving
+// inactive component tasks to their owners. It returns the next eligible
+// deadline (0 when none is).
 //
 //go:yeswritebarrierrec
 func wasiCheckTimers() (pollUntil int64) {
