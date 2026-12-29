@@ -158,8 +158,11 @@ func coroswitch_m(gp *g) {
 	// installed context stays the right one. See wasictx.go.
 	var wasiCtx unsafe.Pointer
 	var wasiDom *wasiDomain
+	var wasiTask *wasiTask
 	if GOOS == "wasip1" {
 		wasiCtx, wasiDom = gp.wasiCtx, gp.wasiDom
+		wasiTask = gp.wasiTask
+		gp.wasiTask = nil
 	}
 
 	if exit {
@@ -232,6 +235,7 @@ func coroswitch_m(gp *g) {
 	setMNoWB(&gnext.m, mp)
 	if GOOS == "wasip1" {
 		gnext.wasiCtx, gnext.wasiDom = wasiCtx, wasiDom
+		gnext.wasiTask = wasiTask
 	}
 
 	// Synchronize with any out-standing goroutine profile. We're about to start

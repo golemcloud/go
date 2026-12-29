@@ -172,6 +172,8 @@ func wasiCtxExited(gp *g) {
 type wasiDomain struct {
 	// parent is the value of g.wasiDom that the entering goroutine had.
 	parent *wasiDomain
+	// task owns this domain's timers, including timer callback goroutines.
+	task *wasiTask
 	// ctx is the host context that the domain's clock waits run in.
 	ctx unsafe.Pointer
 	// now is the latest monotonic reading made in the domain.
@@ -254,6 +256,7 @@ func wasiDomainEnter(ctx unsafe.Pointer) unsafe.Pointer {
 	d := new(wasiDomain)
 	lockInit(&d.timers.mu, lockRankTimers)
 	d.parent = gp.wasiDom
+	d.task = gp.wasiTask
 	d.ctx = ctx
 	if p := wasiDomainOf(gp.wasiDom); p != nil {
 		d.now = p.now
@@ -336,13 +339,17 @@ func wasiTimersOf(t *timer, pp *p) *timers {
 	return &d.timers
 }
 
-// wasiCheckTimers runs the due timers of every domain against the domain's own
-// clock, and returns when the next of them is due (0 when none is).
+// wasiCheckTimers runs due timers against each domain's own clock, leaving
+// inactive component tasks to their owners. It returns the next eligible
+// deadline (0 when none is).
 //
 //go:yeswritebarrierrec
 func wasiCheckTimers() (pollUntil int64) {
 	for i := 0; i < len(wasiDomains); i++ {
 		d := wasiDomains[i]
+		if d.task != nil && d.task != wasiActiveTask {
+			continue
+		}
 		_, w, _ := d.timers.check(d.clock(), nil)
 		if w != 0 && (pollUntil == 0 || w < pollUntil) {
 			pollUntil = w
