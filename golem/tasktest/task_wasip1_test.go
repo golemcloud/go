@@ -224,6 +224,50 @@ func TestFirstTimerChannelWaitAfterDeadlinePostponementWakesOwner(t *testing.T) 
 	a.pump()
 }
 
+func TestRevivedTimerChannelWaitWakesOwner(t *testing.T) {
+	a, b := newTask(t), newTask(t)
+	var timer <-chan time.Time
+	var later []*time.Timer
+	park := make(chan struct{})
+	a.start(func() {
+		for range 3 {
+			later = append(later, time.AfterFunc(3*time.Hour, func() {}))
+		}
+		timer = time.After(time.Hour)
+		other := make(chan struct{})
+		go func() { close(other) }()
+		select {
+		case <-timer:
+			t.Error("the other channel must win before the timer is due")
+		case <-other:
+		}
+		<-park
+	})
+	_, originalDue := a.deadline()
+	a.wakes = 0
+	completed := false
+	b.start(func() { <-timer; completed = true })
+	if a.wakes == 0 {
+		t.Fatal("a revived timer channel did not notify its owner")
+	}
+	a.pump()
+	dom, due := a.deadline()
+	if due == 0 || due >= originalDue || completed {
+		t.Fatal("the owner did not arm the revived channel's earlier deadline")
+	}
+	advanceTime(dom, due)
+	a.pump()
+	b.pump()
+	if !completed {
+		t.Fatal("the revived timer channel did not deliver at its deadline")
+	}
+	for _, timer := range later {
+		timer.Stop()
+	}
+	close(park)
+	a.pump()
+}
+
 func TestDueTimerChannelPollBelongsToReceiver(t *testing.T) {
 	a, b := newTask(t), newTask(t)
 	var timer <-chan time.Time

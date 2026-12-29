@@ -1478,9 +1478,11 @@ func blockTimerChan(c *hchan) {
 	// If this is the first enqueue after a recent dequeue,
 	// the timer may still be in the heap but marked as a zombie.
 	// Unmark it in this case, if the timer is still pending.
+	revived := false
 	if t.state&timerHeaped != 0 && t.state&timerZombie != 0 && t.when > 0 {
 		t.state &^= timerZombie
 		t.ts.zombies.Add(-1)
+		revived = true
 	}
 
 	// t.maybeAdd must be called with t unlocked,
@@ -1493,6 +1495,9 @@ func blockTimerChan(c *hchan) {
 	t.unlock()
 	if add {
 		t.maybeAdd()
+	}
+	if GOOS == "wasip1" && revived {
+		wasiWakeTimerOwner(t)
 	}
 }
 
