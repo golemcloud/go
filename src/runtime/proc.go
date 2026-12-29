@@ -4276,6 +4276,9 @@ top:
 	if tryWakeP {
 		wakep()
 	}
+	if GOOS == "wasip1" && wasiTaskDefer(gp) {
+		goto top
+	}
 	if gp.lockedm != 0 {
 		// Hands off own p to the locked m,
 		// then blocks waiting for a new p.
@@ -4531,6 +4534,10 @@ func goyield_m(gp *g) {
 func goexit1() {
 	if GOOS == "wasip1" {
 		wasiCtxExited(getg())
+		if t := getg().wasiTask; t != nil {
+			t.live--
+			getg().wasiTask = nil
+		}
 	}
 	if raceenabled {
 		if gp := getg(); gp.bubble != nil {
@@ -5382,14 +5389,17 @@ func newproc(fn *funcval) {
 	pc := sys.GetCallerPC()
 	var childCtx unsafe.Pointer
 	var childDom *wasiDomain
+	var childTask *wasiTask
 	if GOOS == "wasip1" {
 		childCtx, childDom = wasiForChild(gp, fn)
+		childTask = wasiTaskForChild(gp, fn)
 	}
 	systemstack(func() {
 		newg := newproc1(fn, gp, pc, false, waitReasonZero)
 		if GOOS == "wasip1" {
 			newg.wasiCtx = childCtx
 			newg.wasiDom = childDom
+			newg.wasiTask = childTask
 		}
 
 		pp := getg().m.p.ptr()

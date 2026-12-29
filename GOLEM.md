@@ -1,6 +1,6 @@
 # Golem's Go fork
 
-This is [golang/go](https://github.com/golang/go) with six patches that
+This is [golang/go](https://github.com/golang/go) with seven patches that
 [Golem](https://github.com/golemcloud/golem)'s Go SDK needs in the toolchain
 that compiles agents to WebAssembly components. The Golem CLI downloads a
 release of this fork and builds Go components with it; nothing else about Go
@@ -182,6 +182,39 @@ The cost of the switch hook is one pointer compare per goroutine switch. The
 patch has no Golem code; every name is `wasi*` and every branch is gated on
 `GOOS == "wasip1"`.
 
+### 7. Component-task ownership on wasip1 (ours)
+
+An async component can have several component-model tasks alive at once. A
+goroutine that one task starts can park on a Go channel and become runnable
+while another task enters the component. Running it immediately would make
+its host calls under the waking task's caller and authority.
+
+The async scheduler creates an opaque task with `runtime.wasiTaskNew` and
+assigns its first goroutine with `wasiTaskSet`. Children inherit that task.
+`wasiTaskEnter` enables only the entered task's application goroutines. The
+Go scheduler holds runnable goroutines of other tasks in their owners' queues
+and calls the owner's allocation-free wake hook. The async scheduler uses a
+guest-only unit stream to wake that component task. Entering it requeues its
+goroutines, so the goroutine runs only after the host enters its owner.
+
+Each task has a root runtime domain. Custom-durability domains remain nested
+within it. Timer callbacks inherit their domain's task, and timers fire only
+while that task is entered. Coroutine switches transfer task ownership with
+the existing context and domain, without counting the coroutine as another
+application goroutine. Runtime housekeeping remains unassigned.
+
+`wasiTaskLive` counts the application goroutines that have not exited, and
+`wasiTaskRunnable` reports work waiting for task entry. The async scheduler
+can retain a task whose goroutines park after the result without making the
+component busy. It closes the task with `wasiTaskClose` when the goroutines
+exit, or when an unfinished export cannot produce a result. A goroutine left
+behind by a failed export cannot resume under a different task.
+
+The real executor tests in Golem's `agent_sdk_go` suite cover outgoing callers
+after a guest-channel park, including children, timer callbacks and iterators,
+and exact idle followed by a serial wake. The custom-durability and
+cancellation suites cover their existing scope and replay guarantees.
+
 ## Branches and tags
 
 - `golem-go1.27` — the integration branch, based on the upstream `go1.27.1` tag,
@@ -203,7 +236,7 @@ golem/release.sh go1.27.1-golem.1          # --dry-run to build without uploadin
 
 The script cross-builds `go-<os>-<arch>-bootstrap.tbz` for linux/amd64,
 linux/arm64, darwin/amd64, darwin/arm64 and windows/amd64 using Go's own
-`src/bootstrap.bash`, checks that all six patches are present in the built tree,
+`src/bootstrap.bash`, checks that all seven patches are present in the built tree,
 and uploads the tarballs and their `.sha256` files to the release. The checksums
 identify the published artifacts; they are not a rebuild guarantee, because
 `bootstrap.bash` packs the tree with its current file timestamps, so two builds

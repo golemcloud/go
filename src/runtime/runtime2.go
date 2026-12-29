@@ -563,6 +563,7 @@ type g struct {
 	labels          unsafe.Pointer // profiler labels
 	wasiCtx         unsafe.Pointer // host execution context on wasip1, see wasictx.go
 	wasiDom         *wasiDomain    // runtime state domain on wasip1, see wasictx.go
+	wasiTask        *wasiTask      // component-model task on wasip1
 	timer           *timer         // cached timer for time.Sleep
 	sleepWhen       int64          // when to sleep until
 	selectDone      atomic.Uint32  // are we participating in a select and did someone win the race?

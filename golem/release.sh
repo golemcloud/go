@@ -117,6 +117,11 @@ grep -q wasiDomainEnter "$root/src/runtime/wasictx.go" || {
 	echo "error: the goroutine context patch is missing from the built toolchain" >&2
 	exit 1
 }
+grep -q wasiTaskNew "$root/src/runtime/wasitask.go" &&
+	grep -q wasiTaskDefer "$root/src/runtime/proc.go" || {
+	echo "error: the component task ownership patch is missing from the built toolchain" >&2
+	exit 1
+}
 if [ "$(uname -s)-$(uname -m)" = "Linux-x86_64" ]; then
 	"$root/bin/go" version
 fi
@@ -146,6 +151,7 @@ Patches on top of upstream:
 - the next timer's due time exposed to the idle callback on wasip1 (\`runtime.wasiIdleWait\`), so an async component can be resumed when a Go timer is due
 - no scavenging on wasip1, where it releases no memory, so a heap growth issues no clock reads whose placement depends on the heap's history; the memory-limit heap goal counts free pages as reusable instead
 - goroutine-local host context and runtime domains on wasip1 (\`runtime.wasiSetContextHooks\`, \`runtime.wasiDomainEnter\`), so each goroutine runs in its own host context, a part of the program skipped on replay leaves the clock, timers and random state of the rest unchanged, and the runtime makes no host call for itself
+- component-task ownership on wasip1 (\`runtime.wasiTaskNew\`, \`runtime.wasiTaskEnter\`), so a goroutine made ready by another component task resumes only after the host enters its owning task
 
 The assets are bootstrap toolchain trees in the layout [componentize-go](https://github.com/bytecodealliance/componentize-go) expects. The Golem CLI downloads the one matching your platform; see [GOLEM.md](https://github.com/golemcloud/go/blob/golem-go1.27/GOLEM.md).
 NOTES
