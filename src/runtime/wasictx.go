@@ -128,6 +128,11 @@ func wasiForChild(parent *g, fn *funcval) (unsafe.Pointer, *wasiDomain) {
 		ctx, dom = nil, nil
 		if wasiFiring {
 			dom = wasiFiringDom
+			if dom == nil && wasiRootDomain.task != nil {
+				// An adopted package callback shares its owner's unscoped
+				// clock, including timers created by that owner's handler.
+				dom = wasiRootDomain.task.domain
+			}
 			if d := dom; d != nil && d != &wasiRuntimeDomain && d.ctx != nil {
 				ctx = d.ctx
 				wasiCtxInstall(ctx)
@@ -347,6 +352,11 @@ func wasiTimersOf(t *timer, pp *p) *timers {
 func wasiCheckTimers() (pollUntil int64) {
 	for i := 0; i < len(wasiDomains); i++ {
 		d := wasiDomains[i]
+		// Package initialization has no component task. Its timers join the
+		// first task that pumps them, before a callback can start a goroutine.
+		if d == &wasiRootDomain && d.task == nil && wasiActiveTask != nil && d.timers.len.Load() != 0 {
+			d.task = wasiActiveTask
+		}
 		if d.task != nil && d.task != wasiActiveTask {
 			continue
 		}
@@ -453,6 +463,11 @@ func wasiObserveTime(t int64) {
 	if gp == gp.m.curg {
 		if d := wasiDomainOf(gp.wasiDom); d != nil && t > d.now {
 			d.now = t
+			// Package timers use their pumping task's unscoped clock.
+			// A custom durability domain must not advance that clock.
+			if owner := wasiRootDomain.task; owner != nil && d == owner.domain && t > wasiRootDomain.now {
+				wasiRootDomain.now = t
+			}
 		}
 	}
 }
@@ -498,7 +513,10 @@ func wasiChanTimerNow(t *timer) int64 {
 // its domain is pending, so that the timer can fire.
 func wasiGoschedClock() {
 	gp := getg()
-	if d := wasiDomainOf(gp.wasiDom); d != nil && d.timers.wakeTime() != 0 {
-		nanotime1()
+	if d := wasiDomainOf(gp.wasiDom); d != nil {
+		rootTimer := wasiRootDomain.task != nil && d == wasiRootDomain.task.domain && wasiRootDomain.timers.wakeTime() != 0
+		if d.timers.wakeTime() != 0 || rootTimer {
+			nanotime1()
+		}
 	}
 }

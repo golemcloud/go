@@ -5,6 +5,7 @@
 package tasktest
 
 import (
+	"runtime"
 	"testing"
 	"time"
 	"unsafe"
@@ -286,4 +287,148 @@ func TestDueTimerChannelPollBelongsToReceiver(t *testing.T) {
 	}
 	close(park)
 	a.pump()
+}
+
+func TestRootTimerJoinsReceivingTask(t *testing.T) {
+	// No component task exists when a package initializer creates a timer.
+	timer := time.NewTimer(time.Hour)
+	a := newTask(t)
+	completed := false
+	a.start(func() { <-timer.C; completed = true })
+	if _, due := a.deadline(); due == 0 {
+		t.Fatal("a root timer has no task to service its deadline")
+	}
+	timer.Reset(time.Millisecond)
+	until := time.Now().Add(time.Second)
+	for !completed && time.Now().Before(until) {
+		a.pump()
+	}
+	if !completed {
+		t.Fatal("a root timer did not deliver to its receiving task")
+	}
+}
+
+func TestRootTimerCallbackJoinsPumpingTask(t *testing.T) {
+	called, correctOwner := false, false
+	var a *task
+	timer := time.AfterFunc(time.Hour, func() {
+		dom := domainEnter(nil)
+		correctOwner = ownsDomain(a.owner, dom)
+		domainExit(dom)
+		called = true
+	})
+	a = newTask(t)
+	a.start(func() {})
+	if _, due := a.deadline(); due == 0 {
+		t.Fatal("a root callback has no task to service its deadline")
+	}
+	timer.Reset(time.Millisecond)
+	until := time.Now().Add(time.Second)
+	for !called && time.Now().Before(until) {
+		a.pump()
+	}
+	if !called || !correctOwner {
+		t.Fatal("a root callback did not run on its pumping task")
+	}
+}
+
+func TestRootTimerUsesOnlyItsOwnersUnscopedClock(t *testing.T) {
+	called := false
+	time.AfterFunc(time.Millisecond, func() { called = true })
+	a := newTask(t)
+	a.start(func() {
+		dom := domainEnter(nil)
+		until := time.Now().Add(10 * time.Millisecond)
+		for time.Now().Before(until) {
+			runtime.Gosched()
+		}
+		if called {
+			t.Error("a custom domain advanced the package timer")
+		}
+		domainExit(dom)
+		until = time.Now().Add(10 * time.Millisecond)
+		for !called && time.Now().Before(until) {
+			runtime.Gosched()
+		}
+	})
+	if !called {
+		t.Fatal("unscoped clock reads and yields did not service the package timer")
+	}
+}
+
+func TestStoppingRootTimerWakesItsInactiveOwner(t *testing.T) {
+	timer := time.AfterFunc(time.Hour, func() { t.Error("stopped timer fired") })
+	a, b := newTask(t), newTask(t)
+	a.start(func() {})
+	if _, due := a.deadline(); due == 0 {
+		t.Fatal("the root timer did not join its pumping task")
+	}
+	a.wakes = 0
+	b.start(func() {
+		if !timer.Stop() {
+			t.Error("timer was not pending")
+		}
+	})
+	if a.wakes == 0 {
+		t.Fatal("stopping the last timer did not wake its inactive owner")
+	}
+	a.pump()
+	if _, due := a.deadline(); due != 0 {
+		t.Fatal("the stopped root timer still has a deadline")
+	}
+}
+
+func TestLastTimerReceiverLeavingWakesOwner(t *testing.T) {
+	a, b := newTask(t), newTask(t)
+	var timer <-chan time.Time
+	a.start(func() { timer = time.After(time.Hour) })
+	gate := make(chan struct{})
+	left := false
+	b.start(func() {
+		select {
+		case <-timer:
+			t.Error("the timer fired before its deadline")
+		case <-gate:
+			left = true
+		}
+	})
+	a.pump()
+	if _, due := a.deadline(); due == 0 {
+		t.Fatal("the receiver did not establish a deadline")
+	}
+	a.wakes = 0
+	close(gate)
+	b.pump()
+	if !left || a.wakes == 0 {
+		t.Fatal("the last receiver leaving did not wake the timer owner")
+	}
+	a.pump()
+	if _, due := a.deadline(); due != 0 {
+		t.Fatal("the abandoned timer still has a deadline")
+	}
+}
+
+func TestRootCallbackServicesItsOwnersTimers(t *testing.T) {
+	localFired, finished := false, false
+	observed := false
+	root := time.AfterFunc(time.Hour, func() {
+		until := time.Now().Add(100 * time.Millisecond)
+		for !localFired && time.Now().Before(until) {
+			runtime.Gosched()
+		}
+		observed = localFired
+		finished = true
+	})
+	a := newTask(t)
+	a.start(func() {
+		time.AfterFunc(5*time.Millisecond, func() { localFired = true })
+		root.Reset(0)
+	})
+	until := time.Now().Add(time.Second)
+	for !finished && time.Now().Before(until) {
+		a.pump()
+	}
+	if !finished || !observed {
+		t.Fatal("the package callback did not service its owner's local timer")
+	}
 }
