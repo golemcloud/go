@@ -98,7 +98,13 @@ func wasiTaskClose(task unsafe.Pointer) {
 	dom := gp.wasiDom
 	for i := len(wasiDomains) - 1; i >= 0; i-- {
 		if d := wasiDomains[i]; d.task == t {
-			wasiDomainExit(unsafe.Pointer(d))
+			if d == &wasiRootDomain {
+				// The root outlives tasks. A dormant package timer can be
+				// activated and adopted by a later receiver.
+				d.task = nil
+			} else {
+				wasiDomainExit(unsafe.Pointer(d))
+			}
 		}
 	}
 	gp.wasiDom = dom
@@ -111,8 +117,10 @@ func wasiTaskForChild(parent *g, fn *funcval) *wasiTask {
 	t := parent.wasiTask
 	if parent != parent.m.curg {
 		t = nil
-		if wasiFiring && wasiFiringDom != nil {
-			t = wasiFiringDom.task
+		if wasiFiring {
+			if d := wasiDomainOf(wasiFiringDom); d != nil {
+				t = d.task
+			}
 		}
 	}
 	if t != nil {
@@ -127,7 +135,7 @@ func wasiTaskForChild(parent *g, fn *funcval) *wasiTask {
 // goroutine need be runnable yet; the embedding scheduler coalesces these
 // notifications. The hook has the same system-stack contract as task wakeups.
 func wasiWakeTimerOwner(timer *timer) {
-	if d := timer.wasiDom; d != nil {
+	if d := wasiDomainOf(timer.wasiDom); d != nil {
 		if t := d.task; t != nil && !t.closed && t != wasiActiveTask {
 			systemstack(func() { t.wake(t.ctx) })
 		}

@@ -215,8 +215,15 @@ coroutine as another application goroutine. Runtime housekeeping remains unassig
 `wasiTaskRunnable` reports work waiting for task entry. The async scheduler
 can retain a task whose goroutines park after the result without making the
 component busy. It closes the task with `wasiTaskClose` when the goroutines
-exit, or when an unfinished export cannot produce a result. A goroutine left
+exit and no live timer remains, or when an unfinished export cannot produce a result. A goroutine left
 behind by a failed export cannot resume under a different task.
+
+Timers created during package initialization join the first component task that
+services the root timer heap. Their callbacks run on that task. Unscoped clock
+reads and yields by that owner advance the adopted root clock; custom durability
+domains do not. Stopping a timer from another task wakes its owner so that the
+async scheduler can remove an obsolete host clock wait. The root remains available
+for a later task after its previous owner closes.
 
 The real executor tests in Golem's `agent_sdk_go` suite cover outgoing callers
 after a guest-channel park, including children, timer callbacks and iterators,
@@ -226,12 +233,15 @@ cancellation suites cover their existing scope and replay guarantees.
 `golem/tasktest` exercises the runtime hooks without the SDK. It covers a
 different task's first blocking timer-channel receive, an earlier reset of
 an active callback timer, both operations after a deadline was postponed,
-and immediate timer-channel polling by the receiver.
+immediate timer-channel polling by the receiver, and package-initialization
+timers and callbacks, including unscoped clock progress and cross-task stopping.
 With this fork's toolchain and a WASI runtime supported by Go's standard
-`go_wasip1_wasm_exec` runner, run it from the repository root:
+`go_wasip1_wasm_exec` runner, run it from the repository root with an external
+wall-clock limit. These tests advance domain clocks by hours. Disable Go testing's
+own timer, which otherwise joins the root heap and fires during the simulated time:
 
 ```shell
-GO111MODULE=off GOOS=wasip1 GOARCH=wasm go test -ldflags=-checklinkname=0 ./golem/tasktest
+GO111MODULE=off GOOS=wasip1 GOARCH=wasm timeout 60s go test -timeout=0 -ldflags=-checklinkname=0 ./golem/tasktest
 ```
 
 ## Branches and tags

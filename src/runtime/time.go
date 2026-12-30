@@ -521,6 +521,9 @@ func (t *timer) stop() bool {
 		}
 	}
 
+	if GOOS == "wasip1" && pending {
+		wasiWakeTimerOwner(t)
+	}
 	return pending
 }
 
@@ -1515,7 +1518,8 @@ func unblockTimerChan(c *hchan) {
 		badTimer()
 	}
 	t.blocked--
-	if t.blocked == 0 && t.state&timerHeaped != 0 && t.state&timerZombie == 0 {
+	removed := t.blocked == 0 && t.state&timerHeaped != 0 && t.state&timerZombie == 0
+	if removed {
 		// Last goroutine that was blocked on this timer.
 		// Mark for removal from heap but do not clear t.when,
 		// so that we know what time it is still meant to trigger.
@@ -1523,4 +1527,7 @@ func unblockTimerChan(c *hchan) {
 		t.ts.zombies.Add(1)
 	}
 	t.unlock()
+	if GOOS == "wasip1" && removed {
+		wasiWakeTimerOwner(t)
+	}
 }
